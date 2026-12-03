@@ -1,10 +1,12 @@
 function task1_teach_mathworks()
-%TASK1_TEACH_MATHWORKS MathWorks Robotics System Toolbox teach pendant.
-% This reproduces the useful behaviour of SerialLink.teach without using
-% the third-party Peter Corke Robotics Toolbox.
-[~,robot,model]=build_mirobot_mdh(67,"drawn_physical_v2");
+% Open the MathWorks joint teaching interface for the Mirobot model.
+
+
+
+[~,robot,model]=build_mirobot_mdh(67,"hardware");
 limits=model.jointLimitsDeg;
 
+% Create the joint controls and the robot display.
 window=figure('Name','Task I Mirobot teach pendant', ...
     'NumberTitle','off','Color','white','Position',[100 100 1250 760]);
 controls=uipanel('Parent',window,'Title','Teach','FontWeight','bold', ...
@@ -12,6 +14,7 @@ controls=uipanel('Parent',window,'Title','Teach','FontWeight','bold', ...
 robotAxes=axes('Parent',window,'Units','normalized', ...
     'Position',[0.32 0.10 0.65 0.82]);
 
+% Add the Cartesian position and orientation readout.
 poseLabels={'X (mm)','Y (mm)','Z (mm)','Roll (deg)','Pitch (deg)','Yaw (deg)'};
 poseValues=gobjects(6,1);
 for item=1:6
@@ -26,6 +29,7 @@ for item=1:6
         'Position',[0.50 rowY 0.42 0.035]);
 end
 
+% Bind each slider and edit box to one joint.
 sliders=gobjects(6,1); jointValues=gobjects(6,1);
 for joint=1:6
     rowY=0.62-(joint-1)*0.085;
@@ -51,11 +55,13 @@ uicontrol(controls,'Style','pushbutton','String','Home', ...
 
 updateRobot();
 
+    % Apply a slider change to the selected joint.
     function sliderChanged(joint,source)
         set(jointValues(joint),'String',sprintf('%.1f',source.Value));
         updateRobot();
     end
 
+    % Validate and apply an edited joint angle.
     function editChanged(joint,source)
         value=str2double(source.String);
         if ~isfinite(value), value=sliders(joint).Value; end
@@ -64,6 +70,7 @@ updateRobot();
         updateRobot();
     end
 
+    % Return all joints to the model home pose.
     function resetHome()
         for index=1:6
             sliders(index).Value=0; jointValues(index).String='0.0';
@@ -71,6 +78,7 @@ updateRobot();
         updateRobot();
     end
 
+    % Refresh the teaching display and end-effector readout.
     function updateRobot()
         qPhysical=arrayfun(@(slider)slider.Value,sliders).';
         qModel=deg2rad(qPhysical)+model.thetaOffsets;

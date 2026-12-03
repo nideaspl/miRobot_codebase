@@ -1,6 +1,8 @@
 function [q,info]=task3_newton_raphson(position,rotation,q0,cfg)
-%TASK3_NEWTON_RAPHSON Manual damped NR inverse kinematics for Orientation B.
+% Solve a Cartesian tool pose iteratively and report convergence.
+
 q=q0(:).'; converged=false;
+% Iterate on position and tool-axis errors using a damped Jacobian update.
 for iteration=1:cfg.maxIterations
     [T,J]=task3_fk_jacobian(q); toolAxis=T(1:3,3);
     positionError=position(:)-T(1:3,4);

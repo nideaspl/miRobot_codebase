@@ -1,17 +1,13 @@
-%% Task I: compare the mDH forward kinematics with CoppeliaSim
-% Before running:
-% 1. Open the Mirobot scene in CoppeliaSim.
-% 2. Ensure the ZeroMQ Remote API add-on is running on port 23000.
-% 3. Add the course Remote API MATLAB folder to the MATLAB path.
+% Compare the Task 1 model against the CoppeliaSim robot.
 clear; clc;
-tableVariant = "drawn_physical_v2";
+mdhProfile = "hardware";
 
 remoteApiFolder = ...
     "F:\MRes\SURG70001\Example code\Example code\" + ...
     "Joint control for CoppeliaSim\Example joint control for CoppeliaSim";
 addpath(remoteApiFolder);
 
-[robotNoEE, ~, model] = build_mirobot_mdh(0,tableVariant);
+[robotNoEE, ~, model] = build_mirobot_mdh(0,mdhProfile);
 
 host = "127.0.0.1";
 port = 23000;
@@ -23,6 +19,7 @@ catch
     error("CoppeliaSim is not reachable at %s:%d.", host, port);
 end
 
+% Open the simulator session and identify the robot frames.
 client = RemoteAPIClient();
 sim = client.require("sim");
 
@@ -32,16 +29,16 @@ for i = 1:6
     jointHandles(i) = sim.getObject(jointPaths(i));
 end
 baseHandle = sim.getObject("/Mirobot");
-% `/Mirobot/Tip` is at the vacuum-gripper tip in the supplied scene. Task I
-% without an end-effector should instead be checked against the link-7
-% flange object immediately after joint 6.
+
+
+
 validationFramePath = "/Mirobot/Mirobot_link7";
 tipHandle = sim.getObject(validationFramePath);
 fprintf("Using CoppeliaSim validation frame: %s\n", validationFramePath);
 
-% Begin from a known stopped state. The validation later starts simulation
-% with the unsafe serial bridge disabled, because this scene's dynamic joints
-% accept and retain commanded positions only while simulation is running.
+
+
+
 if sim.getSimulationState() ~= sim.simulation_stopped
     sim.stopSimulation();
     tStop = tic;
@@ -53,16 +50,17 @@ if sim.getSimulationState() ~= sim.simulation_stopped
     end
 end
 
+% Save the original joint positions before running the comparison.
 qInitial = zeros(1,6);
 for i = 1:6
     qInitial(i) = sim.getJointPosition(jointHandles(i));
 end
 
-% The legacy teaching scene contains a simulation script attached to
-% /Mirobot that opens COM8 and mirrors simulated joint angles to a physical
-% robot. It also depends on an old global LuaSocket variable. Disable that
-% hardware bridge for simulation-only validation. This changes only the
-% currently loaded scene unless the user explicitly saves it.
+
+
+
+
+
 bridgeScript = sim.getScriptAssociatedWithObject(baseHandle);
 if bridgeScript >= 0
     bridgeText = sim.getScriptStringParam( ...
@@ -86,7 +84,8 @@ while sim.getSimulationState() == sim.simulation_stopped
     pause(0.05);
 end
 
-% Small configurations make sign, offset and frame errors easy to detect.
+
+% Use zero, single-joint, and mixed poses to check the model.
 qTestsDeg = [ ...
       0,   0,   0,   0,   0,   0; ...
      10,   0,   0,   0,   0,   0; ...
@@ -99,27 +98,15 @@ qTestsDeg = [ ...
     -20,  15, -20, -15,  10, -30];
 qTests = deg2rad(qTestsDeg);
 
-% Joint signs between the selected mDH frame convention and CoppeliaSim.
+
+% Map the model joint directions to the scene joint directions.
 mdhToSimSign = ones(1,6);
-if tableVariant == "drawn_plus90"
-    % In the revised drawing Z6 is collinear with, but points opposite to,
-    % the positive joint-6 axis stored in the teaching scene.
-    mdhToSimSign(6) = -1;
-elseif tableVariant == "drawn_physical" || tableVariant == "drawn_physical_v2"
-    % Latest drawing follows the positive joint directions of the physical
-    % Mirobot/controller. The supplied legacy bridge documents this mapping
-    % from physical joint angles to CoppeliaSim joint-object angles.
-    mdhToSimSign = [1,-1,-1,1,-1,1];
-    if tableVariant == "drawn_physical_v2"
-        % The final frame drawing follows the physical Joint-6 positive
-        % direction, which direct motion testing showed is opposite to the
-        % positive joint-object axis stored in CoppeliaSim.
-        mdhToSimSign(6) = -1;
-    end
+if model.mdhProfile == "hardware"
+    mdhToSimSign = [1,-1,-1,1,-1,-1];
 end
 
-% Establish the base transform at the zero configuration before running any
-% nonzero tests. The joint-object axes move with upstream joints.
+
+
 for i = 1:6
     sim.setJointPosition(jointHandles(i),0);
     sim.setJointTargetPosition(jointHandles(i),0);
@@ -133,13 +120,13 @@ TC1 = poseToTform(toNumericRow( ...
 TC2 = poseToTform(toNumericRow( ...
     sim.getObjectPose(jointHandles(2),baseHandle)));
 Bm = makeAxisBasis(TmodelJoint1(1:3,3),TmodelJoint2(1:3,3));
-% Express the CoppeliaSim axes with the positive senses chosen by the mDH
-% convention before using them to establish the constant base rotation.
+
+
 Bc = makeAxisBasis(mdhToSimSign(1)*TC1(1:3,3), ...
     mdhToSimSign(2)*TC2(1:3,3));
 Rbase = Bc*Bm.';
-% The model base origin lies on joint axis 1. Frame 1 is displaced from it
-% by d1 along the same axis, so do not align the frame-1 origin to joint 1.
+
+
 tbase = TC1(1:3,4);
 TbaseAlign = [Rbase,tbase; 0 0 0 1];
 
@@ -148,6 +135,7 @@ Tmat = cell(size(qTests,1),1);
 qActualDeg = zeros(size(qTests));
 maxJointCommandErrorDeg = zeros(size(qTests,1),1);
 
+% Apply and measure each test pose in both models.
 for k = 1:size(qTests,1)
     qSim = qTests(k,:).*mdhToSimSign;
     for i = 1:6
@@ -155,9 +143,9 @@ for k = 1:size(qTests,1)
         sim.setJointTargetPosition(jointHandles(i), qSim(i));
     end
 
-    % Allow the dynamic joint controllers to settle before recording the
-    % pose. A fixed short pause is unreliable, especially for Joint 6 and
-    % for the larger mixed-configuration transitions.
+
+
+
     tSettle = tic;
     qActualSim = zeros(1,6);
     while true
@@ -176,28 +164,28 @@ for k = 1:size(qTests,1)
         "error is %.3f deg.",k,maxJointCommandErrorDeg(k));
 
     pose = toNumericRow(sim.getObjectPose(tipHandle, baseHandle));
-    % CoppeliaSim pose ordering: [x y z qx qy qz qw].
+
     Tsim{k} = eye(4);
     Tsim{k}(1:3,1:3) = quat2rotm([pose(7), pose(4:6)]);
     Tsim{k}(1:3,4) = pose(1:3).';
-    % Use the actual values read back from the scene, rather than assuming
-    % that the requested positions were accepted without tracking error.
+
+
     qActualDeg(k,:) = rad2deg(qActualSim);
     qPhysical = qActualSim./mdhToSimSign;
     qModel = qPhysical + model.thetaOffsets;
     Tmat{k} = getTransform(robotNoEE, qModel, model.frame6Name);
 end
 
-% Confirm that every nominal single-joint test produced substantial motion
-% of the intended CoppeliaSim joint. FK is evaluated from the actual readback,
-% so dynamic tracking error does not contaminate the geometry comparison.
+
+
+
 for i = 1:6
     assert(abs(qActualDeg(i+1,i)) > 5, ...
         "Joint %d did not move sufficiently during its single-joint test.",i);
 end
 
-% Calibrate the constant transform from mDH frame 6 to the CoppeliaSim
-% Mirobot_link7 reference object at the zero configuration.
+
+
 Tframe6ToValidation = (TbaseAlign*Tmat{1})\Tsim{1};
 
 fprintf("\nCoppeliaSim versus mDH frame-6 check\n");
@@ -224,7 +212,8 @@ end
 fprintf("Maximum errors: %.3f mm, %.3f deg\n", ...
     max(positionErrorsMm),max(orientationErrorsDeg));
 
-evidenceDir = fullfile(fileparts(mfilename('fullpath')),'evidence');
+% Save numerical errors and the pose comparison figure.
+evidenceDir = fullfile(fileparts(mfilename('fullpath')),'result');
 if ~isfolder(evidenceDir)
     mkdir(evidenceDir);
 end
@@ -245,7 +234,7 @@ validationResults = table((1:size(qTestsDeg,1)).', ...
      'Actual_q5_deg','Actual_q6_deg','MaxCommandError_deg', ...
      'PositionError_mm','OrientationError_deg'});
 writetable(validationResults,fullfile(evidenceDir,sprintf( ...
-    'task1_coppeliasim_validation_%s.csv',model.tableVariant)));
+    'task1_coppeliasim_validation_%s.csv',model.mdhProfile)));
 
 comparisonFigure=figure('Name','Task I CoppeliaSim FK comparison','Color','white');
 comparisonLayout=tiledlayout(comparisonFigure,1,2,'TileSpacing','compact', ...
@@ -269,7 +258,7 @@ plot(1:numel(orientationErrorsDeg),orientationErrorsDeg,'o-', ...
 ylabel('Orientation error (deg)'); xlabel('Test configuration');
 title('MATLAB–CoppeliaSim error'); grid on
 exportgraphics(comparisonLayout,fullfile(evidenceDir,sprintf( ...
-    'task1_coppeliasim_fk_comparison_%s.png',model.tableVariant)), ...
+    'task1_coppeliasim_fk_comparison_%s.png',model.mdhProfile)), ...
     'Resolution',300);
 
 assert(max(positionErrorsMm) < 2, ...
@@ -278,6 +267,7 @@ assert(max(orientationErrorsDeg) < 0.1, ...
     "Orientation validation failed: maximum error is at least 0.1 deg.");
 disp("Validation passed.");
 
+% Convert simulator values to a numeric row vector.
 function row = toNumericRow(value)
 if iscell(value)
     row = cell2mat(value);
@@ -287,12 +277,14 @@ end
 row = row(:).';
 end
 
+% Convert a simulator position and quaternion to a transform.
 function T = poseToTform(pose)
 T = eye(4);
 T(1:3,1:3) = quat2rotm([pose(7), pose(4:6)]);
 T(1:3,4) = pose(1:3).';
 end
 
+% Build a coordinate basis from two joint-axis directions.
 function B = makeAxisBasis(z1, z2)
 e1 = z1/norm(z1);
 e2 = z2 - e1*dot(e1,z2);
@@ -301,6 +293,7 @@ e3 = cross(e1,e2);
 B = [e1,e2,e3];
 end
 
+% Restore the scene joint state after validation.
 function restoreValidationState(sim,jointHandles,qInitial)
 try
     if sim.getSimulationState() == sim.simulation_stopped

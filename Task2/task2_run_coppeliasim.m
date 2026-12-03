@@ -1,65 +1,47 @@
 function task2_run_coppeliasim()
-%TASK2_RUN_COPPELIASIM Self-contained Group 11 Task II simulation.
-% Open "Mirobot joint space control.ttt" and start the ZeroMQ server first.
+% Play the Task 2 joint trajectory in CoppeliaSim and check tracking.
+
+
 clc; close all; c=localConfig(); trajectory=generateTrajectory(c);
-fprintf('CoppeliaSim sequence started.\n');
-assert(isfolder(c.api),'Task2:API','Remote API folder missing: %s',c.api);
-addpath(c.api); jar=fullfile(c.api,'jeromq-0.5.2.jar');
-if ~any(strcmp(javaclasspath('-all'),jar)), javaaddpath(jar); end
-try
-    probe=tcpclient('127.0.0.1',c.port,'Timeout',5); clear probe
-catch
-    error('Task2:CoppeliaConnection','CoppeliaSim is not reachable on port %d.',c.port);
-end
-client=RemoteAPIClient(); sim=client.require('sim');
-joints=zeros(1,6);
-for j=1:6, joints(j)=sim.getObject(sprintf('/Mirobot/joint%d',j)); end
-base=sim.getObject('/Mirobot'); tipHandle=sim.getObject(char(c.tipPath));
-stopSimulation(sim); disableLegacyBridge(sim,base);
-qOriginal=zeros(1,6);
-for j=1:6, qOriginal(j)=sim.getJointPosition(joints(j)); end
-cleanup=onCleanup(@() restoreScene(sim,client,joints,qOriginal)); %#ok<NASGU>
-for j=1:6
-    sim.setJointPosition(joints(j),trajectory.q(1,j));
-    sim.setJointTargetPosition(joints(j),trajectory.q(1,j));
-end
-client.setStepping(true); sim.startSimulation(); waitForStart(sim);
-settleInitial(client,sim,joints,trajectory.q(1,:),c.motionLimits,8,0.2);
-n=size(trajectory.q,1); qActual=zeros(n,6); qdActual=zeros(n,6); tip=zeros(n,3);
+replay=mirobot_coppelia_replay(c.api,c.port,c.dt);
+fprintf('Task II: approaching q0 from the scene pose.\n');
+replay.moveSmooth(trajectory.q(1,:));
+plotFrame=uprightPlotFrame(replay);
+n=size(trajectory.q,1); qActual=zeros(n,6); tip=zeros(n,3);
 wall=tic;
+% Replay one joint sample per step and read back the scene pose.
 for k=1:n
-    target=min(k+1,n);
-    for j=1:6
-        sim.setJointTargetPosition(joints(j),trajectory.q(target,j),c.motionLimits);
+    if k>1,replay.apply(trajectory.q(k,:));end
+    [qActual(k,:),pose]=replay.read(); tip(k,:)=pose(1:3);
+    if any(k==trajectory.waypointIndices)
+        fprintf('Task II: %s at %.2f s.\n',trajectory.waypointNames(k==trajectory.waypointIndices),trajectory.time(k));
     end
-    if k>1, client.step(true); end
-    for j=1:6
-        qActual(k,j)=sim.getJointPosition(joints(j));
-        qdActual(k,j)=sim.getJointVelocity(joints(j));
-    end
-    pose=numericRow(sim.getObjectPose(tipHandle,base)); tip(k,:)=pose(1:3);
 end
 wallSeconds=toc(wall);
+qdActual=zeros(n,6);
+for j=1:6,qdActual(:,j)=gradient(unwrap(qActual(:,j)),trajectory.time);end
+% Check tracking error before exporting results.
 errorWrapped=atan2(sin(qActual-trajectory.q),cos(qActual-trajectory.q));
 maxError=max(abs(rad2deg(errorWrapped)),[],1);
 assert(all(maxError<c.tolerance),'Task2:Tracking','Joint tracking exceeded %.2f deg.',c.tolerance);
-saveAndPlot(trajectory,qActual,qdActual,tip,wallSeconds,c);
+clear replay
+saveAndPlot(trajectory,qActual,qdActual,tip,wallSeconds,c,plotFrame);
 fprintf('CoppeliaSim sequence completed.\n');
 end
 
+% Define the task waypoints, limits, and sampling settings.
 function c=localConfig()
 c.qDeg=[45 0 -45 30 0 0;60 45 30 -45 0 0;-36 -30 0 0 0 0;45 0 -45 30 0 0];
 c.q=deg2rad(c.qDeg); c.names=["q_0","q_1","q_2","q_0"];
 c.maxVel=deg2rad([25 25 25 30 30 35]); c.maxAcc=deg2rad([40 40 40 50 50 60]);
-c.dt=0.05; c.minDuration=4; c.motionLimits=deg2rad([120 720 5000]); c.tolerance=0.25;
-c.tipPath="/Mirobot/Mirobot_link7"; c.port=23000;
-c.root=fileparts(mfilename('fullpath')); c.evidence=fullfile(c.root,'evidence');
-c.api=fullfile('F:','MRes','SURG70001','Example code','Example code', ...
-    'Joint control for CoppeliaSim','Example joint control for CoppeliaSim');
+c.dt=0.05; c.minDuration=4; c.tolerance=0.25; c.port=23000;
+c.root=fileparts(mfilename('fullpath')); c.evidence=fullfile(c.root,'result');
+c.api=fullfile(c.root,'coppeliasim_api');
 end
 
+% Build rest-to-rest quintic segments between joint waypoints.
 function r=generateTrajectory(c)
-% Rest-to-rest quintic: position, velocity and acceleration are continuous.
+
 r.time=[]; r.q=[]; r.qd=[]; r.qdd=[]; r.segmentId=[];
 durations=zeros(3,1); indices=1; current=0;
 for segment=1:3
@@ -74,9 +56,9 @@ for segment=1:3
     dq=c.q(segment+1,:)-c.q(segment,:);
     q=c.q(segment,:)+s.*dq; qd=sd.*dq; qdd=sdd.*dq;
     if segment>1, t=t(2:end); q=q(2:end,:); qd=qd(2:end,:); qdd=qdd(2:end,:); end
-    r.time=[r.time;current+t]; r.q=[r.q;q]; r.qd=[r.qd;qd]; r.qdd=[r.qdd;qdd]; %#ok<AGROW>
-    r.segmentId=[r.segmentId;repmat(segment,numel(t),1)]; %#ok<AGROW>
-    current=current+T; indices(end+1)=size(r.q,1); %#ok<AGROW>
+    r.time=[r.time;current+t]; r.q=[r.q;q]; r.qd=[r.qd;qd]; r.qdd=[r.qdd;qdd];
+    r.segmentId=[r.segmentId;repmat(segment,numel(t),1)];
+    current=current+T; indices(end+1)=size(r.q,1);
 end
 r.segmentDurations=durations; r.waypointIndices=indices(:);
 r.waypointTimes=r.time(indices); r.waypointNames=c.names;
@@ -85,7 +67,16 @@ assert(max(abs(r.qd(indices,:)),[],'all')<1e-10);
 assert(max(abs(r.qdd(indices,:)),[],'all')<1e-9);
 end
 
-function saveAndPlot(r,qActual,qdActual,tip,wallSeconds,c)
+% Align the tool-path plot with the upright robot scene.
+function frame=uprightPlotFrame(replay)
+values=replay.sim.getObjectMatrix(replay.base,replay.sim.handle_world);
+if iscell(values),values=cell2mat(values);end
+frame=reshape(values,4,3).';
+frame(1:2,4)=0;
+end
+
+% Save the motion data and export the task plots.
+function saveAndPlot(r,qActual,qdActual,tip,wallSeconds,c,plotFrame)
 if ~isfolder(c.evidence), mkdir(c.evidence); end
 prefix=fullfile(c.evidence,'task2_coppeliasim');
 time=r.time; commandQ=r.q; commandQd=r.qd;
@@ -97,77 +88,31 @@ T=table(time,r.segmentId,rad2deg(commandQ(:,1)),rad2deg(commandQ(:,2)), ...
     'Command_J4_deg','Command_J5_deg','Command_J6_deg','Actual_J1_deg','Actual_J2_deg', ...
     'Actual_J3_deg','Actual_J4_deg','Actual_J5_deg','Actual_J6_deg'});
 writetable(T,[prefix '_validation.csv']);
-save([prefix '_results.mat'],'r','qActual','qdActual','tip','wallSeconds','c');
+save([prefix '_results.mat'],'r','qActual','qdActual','tip','wallSeconds','c','plotFrame');
 colors=lines(6); labels=compose('J%d',1:6);
 f1=figure('Color','w','Name','Task II simulated positions'); hold on
 for j=1:6, plot(time,rad2deg(qActual(:,j)),'LineWidth',1.4,'Color',colors(j,:)); end
 addLines(r.waypointTimes,r.waypointNames); grid on; box on
-xlabel('Time (s)'); ylabel('Joint angle (deg)'); title('CoppeliaSim measured joint positions');
+xlabel('Time (s)'); ylabel('Joint angle (deg)'); title('Angular Positions of All Six Robot Joints over Time');
 legend(labels,'Location','eastoutside'); exportgraphics(f1,[prefix '_positions.png'],'Resolution',300);
 f2=figure('Color','w','Name','Task II commanded velocities'); hold on
 for j=1:6, plot(time,rad2deg(commandQd(:,j)),'LineWidth',1.4,'Color',colors(j,:)); end
 addLines(r.waypointTimes,r.waypointNames); grid on; box on
-xlabel('Time (s)'); ylabel('Joint velocity (deg/s)'); title('Analytical quintic command velocities');
+xlabel('Time (s)'); ylabel('Joint velocity (deg/s)'); title('Angular Velocities of All Six Robot Joints over Time');
 legend(labels,'Location','eastoutside'); exportgraphics(f2,[prefix '_velocities.png'],'Resolution',300);
-f3=figure('Color','w','Name','Task II simulated endpoint');
-plot3(1000*tip(:,1),1000*tip(:,2),1000*tip(:,3),'b-','LineWidth',2); hold on
-idx=r.waypointIndices; scatter3(1000*tip(idx,1),1000*tip(idx,2),1000*tip(idx,3),50,'r','filled');
-xlabel('X (mm)'); ylabel('Y (mm)'); zlabel('Z (mm)'); grid on; box on; axis equal; view(135,25)
-title('CoppeliaSim frame-6 trajectory'); exportgraphics(f3,[prefix '_tip.png'],'Resolution',300);
+f3=figure('Color','w','Name','Task II simulated endpoint','Position',[180 80 880 720]);
+ax=axes(f3); hold(ax,'on');
+xyz=1000*(tip*plotFrame(:,1:3).'+plotFrame(:,4).');
+plot3(ax,xyz(:,1),xyz(:,2),xyz(:,3),'b-','LineWidth',2,'DisplayName','Tip trajectory');
+idx=r.waypointIndices;
+mirobot_plot_waypoints(ax,xyz(idx,:),r.waypointNames);
+mirobot_tip_plot_view(ax);
+legend(ax,'Location','northeastoutside');
+exportgraphics(f3,[prefix '_tip.png'],'Resolution',300);
 end
 
+% Mark the waypoint times on the plot.
 function addLines(times,names)
 for k=1:numel(times), xline(times(k),'k:',names(k),'HandleVisibility','off','LabelVerticalAlignment','bottom'); end
 end
 
-function disableLegacyBridge(sim,base)
-script=sim.getScriptAssociatedWithObject(base); if script<0, return; end
-text=sim.getScriptStringParam(script,sim.scriptstringparam_text);
-if contains(string(text),'sim.serialOpen')
-    sim.setObjectInt32Param(script,sim.scriptintparam_enabled,0);
-end
-end
-
-function stopSimulation(sim)
-if sim.getSimulationState()==sim.simulation_stopped, return; end
-sim.stopSimulation(); timer=tic;
-while sim.getSimulationState()~=sim.simulation_stopped
-    assert(toc(timer)<5,'Task2:CoppeliaStop','Simulation did not stop.'); pause(0.05);
-end
-end
-
-function waitForStart(sim)
-timer=tic;
-while sim.getSimulationState()==sim.simulation_stopped
-    assert(toc(timer)<5,'Task2:CoppeliaStart','Simulation did not start.'); pause(0.05);
-end
-end
-
-function settleInitial(client,sim,joints,target,limits,timeout,toleranceDeg)
-for k=1:ceil(timeout/sim.getSimulationTimeStep())
-    for j=1:6
-        if k==1, sim.setJointPosition(joints(j),target(j)); end
-        sim.setJointTargetPosition(joints(j),target(j),limits);
-    end
-    client.step(true); actual=zeros(1,6);
-    for j=1:6, actual(j)=sim.getJointPosition(joints(j)); end
-    e=atan2(sin(actual-target),cos(actual-target)); if max(abs(rad2deg(e)))<toleranceDeg, return; end
-end
-error('Task2:InitialPose','CoppeliaSim did not settle at q0.');
-end
-
-function restoreScene(sim,client,joints,qOriginal)
-try
-    client.setStepping(false); stopSimulation(sim);
-    for j=1:6
-        sim.setJointPosition(joints(j),qOriginal(j)); sim.setJointTargetPosition(joints(j),qOriginal(j));
-    end
-catch err
-    warning(err.identifier,'%s',err.message);
-end
-end
-
-function row=numericRow(value)
-if iscell(value), row=cell2mat(value); else, row=double(value); end
-row=row(:).';
-end

@@ -1,6 +1,6 @@
-%TASK1_DIAGNOSE_FRAMES Compare zero-pose joint origins and axes.
+% Compare each simulator joint origin and axis with the aligned MDH model.
 clearvars;
-[robotNoEE,~,model] = build_mirobot_mdh(67,"drawn_physical_v2");
+[robotNoEE,~,model] = build_mirobot_mdh(67,"hardware");
 
 apiDir = 'F:/MRes/SURG70001/Example code/Example code/Joint control for CoppeliaSim/Example joint control for CoppeliaSim';
 addpath(apiDir);
@@ -19,6 +19,7 @@ if sim.getSimulationState() ~= sim.simulation_stopped
     end
 end
 
+% Disable the scene's serial bridge before changing joint poses.
 bridgeScript = sim.getScriptAssociatedWithObject(base);
 if bridgeScript >= 0
     bridgeText = sim.getScriptStringParam( ...
@@ -29,6 +30,7 @@ if bridgeScript >= 0
     end
 end
 
+% Save the scene pose and set the joints to zero for comparison.
 jointHandles = zeros(1,6);
 for i = 1:6
     jointHandles(i) = sim.getObject(sprintf('/Mirobot/joint%d',i));
@@ -43,6 +45,7 @@ for i = 1:6
 end
 pause(0.2);
 
+% Read the simulator and model transforms at the same pose.
 Tc = cell(1,6);
 Tm = cell(1,6);
 thetaCandidate = model.thetaOffsets;
@@ -51,11 +54,12 @@ for i = 1:6
     Tm{i} = getTransform(robotNoEE,thetaCandidate,sprintf('link%d',i));
 end
 
+% Align the two coordinate frames before comparing origins and axes.
 Bm = makeAxisBasis(Tm{1}(1:3,3),Tm{2}(1:3,3));
 Bc = makeAxisBasis(Tc{1}(1:3,3),Tc{2}(1:3,3));
 Rb = Bc*Bm.';
-% The first mDH frame is displaced from the physical joint-1 origin by d1
-% along their common axis. Align the model base origin, not frame 1, to J1.
+
+
 tb = Tc{1}(1:3,4);
 
 fprintf('i | Coppelia origin mm       | aligned mDH origin mm    | C axis           | aligned mDH axis\n');
@@ -66,19 +70,23 @@ for i=1:6
         i,pc,pm,zc,zm);
 end
 
+% Convert simulator values to a numeric row vector.
 function row=toNumericRow(value)
 if iscell(value), row=cell2mat(value); else, row=double(value); end
 row=row(:).';
 end
 
+% Convert a simulator position and quaternion to a transform.
 function T=poseToTform(pose)
 T=eye(4); T(1:3,1:3)=quat2rotm([pose(7),pose(4:6)]); T(1:3,4)=pose(1:3).';
 end
 
+% Build a coordinate basis from two joint-axis directions.
 function B=makeAxisBasis(z1,z2)
 e1=z1/norm(z1); e2=z2-e1*dot(e1,z2); e2=e2/norm(e2); e3=cross(e1,e2); B=[e1,e2,e3];
 end
 
+% Restore the scene joint positions after diagnosis.
 function restoreJointPositions(sim,jointHandles,qInitial)
 try
     for i=1:numel(jointHandles)

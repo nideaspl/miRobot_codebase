@@ -1,18 +1,19 @@
-%% Task I: build, visualise and numerically check the Group 11 model
+
+% Build, check, and export the Task 1 robot models and diagrams.
 clear; clc; close all;
 
-% Approximate distance from frame 6 to the centre between the closed
-% two-finger-gripper tips, measured along +Z6.
-gripperTcpOffsetMm = 67;
-tableVariant = "drawn_physical_v2";
 
-evidenceDir = fullfile(fileparts(mfilename('fullpath')),'evidence');
+
+gripperTcpOffsetMm = 67;
+mdhProfile = "hardware";
+
+evidenceDir = fullfile(fileparts(mfilename('fullpath')),'result');
 if ~isfolder(evidenceDir)
     mkdir(evidenceDir);
 end
 
 [robotNoEE, robotWithEE, model] = build_mirobot_mdh( ...
-    gripperTcpOffsetMm,tableVariant);
+    gripperTcpOffsetMm,mdhProfile);
 
 disp("Model without end-effector");
 showdetails(robotNoEE);
@@ -22,13 +23,14 @@ showdetails(robotWithEE);
 qPhysicalHome = zeros(1,6);
 qModelHome = qPhysicalHome + model.thetaOffsets;
 
-% Robotics System Toolbox FK.
+
 T06Toolbox = getTransform(robotNoEE, qModelHome, model.frame6Name);
 
-% Independent multiplication of the six mDH transforms. Agreement checks
-% that the parameter order and all fixed zero-angle offsets were entered
-% correctly in the rigidBodyTree.
+
+
+
 T06Manual = eye(4);
+% Multiply the MDH transforms independently for the forward-kinematics check.
 for i = 1:6
     a = model.mdh(i,1);
     alpha = model.mdh(i,2);
@@ -60,14 +62,16 @@ mdhTableWithEE=table(withEEFrames,model.mdhWithEEMmDeg(:,2), ...
     model.mdhWithEEMmDeg(:,1),model.mdhWithEEMmDeg(:,3), ...
     model.thetaDefinitionsWithEE,'VariableNames', ...
     {'FrameTransform','alpha_prev_deg','a_prev_mm','d_mm','theta'});
+% Export the MDH parameter tables.
 writetable(mdhTableNoEE,fullfile(evidenceDir,sprintf( ...
-    'task1_mdh_table_without_end_effector_%s.csv',model.tableVariant)));
+    'task1_mdh_table_without_end_effector_%s.csv',model.mdhProfile)));
 writetable(mdhTableWithEE,fullfile(evidenceDir,sprintf( ...
-    'task1_mdh_table_with_two_finger_gripper_%s.csv',model.tableVariant)));
-% Retain the original filename as an alias of the six-joint table.
-writetable(mdhTableNoEE,fullfile(evidenceDir,sprintf( ...
-    'task1_mdh_table_%s.csv',model.tableVariant)));
+    'task1_mdh_table_with_two_finger_gripper_%s.csv',model.mdhProfile)));
 
+writetable(mdhTableNoEE,fullfile(evidenceDir,sprintf( ...
+    'task1_mdh_table_%s.csv',model.mdhProfile)));
+
+% Generate frame and collision-model figures.
 figure("Name", "Mirobot mDH frames", "Color", "white");
 show(robotNoEE, qModelHome, "Frames", "on", "Collisions", "on", ...
     "Visuals", "off", "PreservePlot", false);
@@ -82,7 +86,7 @@ for i = 1:6
         'FontWeight','bold','FontSize',11);
 end
 exportgraphics(gcf,fullfile(evidenceDir, ...
-    sprintf('task1_mdh_frames_%s.png',model.tableVariant)), ...
+    sprintf('task1_mdh_frames_%s.png',model.mdhProfile)), ...
     'Resolution',300);
 
 figure("Name", "Mirobot collision model", "Color", "white");
@@ -92,7 +96,7 @@ title("Group 11 Mirobot collision-box model");
 axis equal; view(135,25); grid on;
 xlim([-0.05,0.35]); ylim([-0.20,0.20]); zlim([0,0.45]);
 exportgraphics(gcf,fullfile(evidenceDir, ...
-    sprintf('task1_collision_model_no_ee_%s.png',model.tableVariant)), ...
+    sprintf('task1_collision_model_no_ee_%s.png',model.mdhProfile)), ...
     'Resolution',300);
 
 if ~isnan(gripperTcpOffsetMm)
@@ -104,30 +108,31 @@ if ~isnan(gripperTcpOffsetMm)
     xlim([-0.05,0.35]); ylim([-0.20,0.20]); zlim([0,0.45]);
     exportgraphics(gcf,fullfile(evidenceDir,sprintf( ...
         'task1_collision_model_two_finger_gripper_%s.png', ...
-        model.tableVariant)),'Resolution',300);
+        model.mdhProfile)),'Resolution',300);
 else
     fprintf("Two-finger-gripper evidence was not exported because its " + ...
         "frame-6-to-TCP distance has not been measured.\n");
 end
 
-% Clean skeleton diagram for the report: all mDH frames remain visible
-% without the collision boxes obscuring their axes.
+
+
 frameFigure = figure("Name","Mirobot joint-frame skeleton","Color","white");
 plotFrameSkeleton(robotWithEE,model,qModelHome);
 title("Group 11 Mirobot joint frames and two-finger-gripper TCP");
 exportgraphics(frameFigure,fullfile(evidenceDir,sprintf( ...
-    'task1_joint_frame_skeleton_%s.png',model.tableVariant)), ...
+    'task1_joint_frame_skeleton_%s.png',model.mdhProfile)), ...
     'Resolution',300);
 
-% A presentation-style solid schematic, matching the requested coloured
-% robot appearance rather than showing only a black kinematic skeleton.
+
+
 solidFigure=figure("Name","Solid Mirobot model with gripper","Color","white");
 plotSolidMirobot(robotWithEE,model,qModelHome);
 title("Mirobot model with Group 11 two-finger gripper");
 exportgraphics(solidFigure,fullfile(evidenceDir,sprintf( ...
-    'task1_solid_robot_with_gripper_%s.png',model.tableVariant)), ...
+    'task1_solid_robot_with_gripper_%s.png',model.mdhProfile)), ...
     'Resolution',300);
 
+% Build a homogeneous transform from one modified-DH row.
 function A = localMdh(a, alpha, d, theta)
 ca = cos(alpha); sa = sin(alpha);
 ct = cos(theta); st = sin(theta);
@@ -137,6 +142,7 @@ A = [ct,      -st,       0,        a; ...
         0,     0,         0,         1];
 end
 
+% Draw the Mirobot frame axes and link skeleton.
 function plotFrameSkeleton(robot,model,q)
 frameNames=["base",compose("link%d",1:6),string(model.tcpName)];
 transforms=repmat(eye(4),1,1,numel(frameNames));
@@ -176,8 +182,9 @@ xlim([-0.12 0.38]); ylim([-0.25 0.25]); zlim([0 0.45]);
 legend('Location','northeastoutside');
 end
 
+% Draw a solid visual model of the robot and gripper.
 function plotSolidMirobot(robot,model,q)
-% Coloured solid schematic generated from the same mDH frame positions.
+
 frameNames=["base",compose("link%d",1:6),string(model.tcpName)];
 transforms=repmat(eye(4),1,1,numel(frameNames));
 for k=2:numel(frameNames)
@@ -199,7 +206,7 @@ for joint=1:7
     drawSphere(origins(joint,:),0.021,[0.24 0.28 0.32]);
 end
 
-% Simplified two-finger gripper, expressed in the TCP coordinate frame.
+
 Ttcp=transforms(:,:,8);
 drawOrientedBox(Ttcp*[eye(3),[0;0;-0.056];0 0 0 1], ...
     [0.052 0.070 0.022],[0.25 0.28 0.31]);
@@ -215,6 +222,7 @@ xlim([-0.15 0.40]); ylim([-0.28 0.28]); zlim([0 0.48]);
 camlight('headlight'); lighting gouraud
 end
 
+% Draw a link cylinder between two points.
 function drawCylinderBetween(point1,point2,radius,colour)
 direction=point2-point1; lengthValue=norm(direction);
 if lengthValue<1e-9, return; end
@@ -226,6 +234,7 @@ z=reshape(points(3,:),size(z));
 surf(x,y,z,'FaceColor',colour,'EdgeColor','none','HandleVisibility','off');
 end
 
+% Rotate the local Z axis onto the specified direction.
 function rotation=alignZ(direction)
 z=[0;0;1]; direction=direction(:)/norm(direction);
 crossVector=cross(z,direction); sineValue=norm(crossVector);
@@ -240,12 +249,14 @@ skew=[0 -axisVector(3) axisVector(2);axisVector(3) 0 -axisVector(1); ...
 rotation=eye(3)+skew*sineValue+skew^2*(1-cosineValue);
 end
 
+% Draw a joint marker at the given position.
 function drawSphere(center,radius,colour)
 [x,y,z]=sphere(18);
 surf(radius*x+center(1),radius*y+center(2),radius*z+center(3), ...
     'FaceColor',colour,'EdgeColor','none','HandleVisibility','off');
 end
 
+% Draw a box in its model coordinate frame.
 function drawOrientedBox(transform,dimensions,colour)
 half=dimensions/2;
 vertices=[-1 -1 -1;1 -1 -1;1 1 -1;-1 1 -1; ...
@@ -256,6 +267,7 @@ patch('Vertices',vertices,'Faces',faces,'FaceColor',colour, ...
     'EdgeColor','none','HandleVisibility','off');
 end
 
+% Draw the three coordinate axes of a frame.
 function drawTriad(transform,lengthValue,showLabels)
 colours=[0.85 0.12 0.12;0.12 0.65 0.18;0.12 0.28 0.90];
 axisNames=['X','Y','Z']; origin=transform(1:3,4);

@@ -1,7 +1,8 @@
 function [T,J]=task3_fk_jacobian(q)
-%TASK3_FK_JACOBIAN Numeric evaluation of the symbolic mDH expressions.
-% The first call uses Symbolic Math Toolbox to derive and compile T06 and J.
-% Later calls reuse the compiled functions during NR, simulation and hardware.
+% Evaluate cached numeric forward kinematics and Jacobian functions.
+
+
+
 persistent forwardKinematics geometricJacobian
 if isempty(forwardKinematics)
     symbolic=task3_symbolic_model();

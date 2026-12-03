@@ -1,38 +1,40 @@
-function task3_run_mirobot(action)
-%TASK3_RUN_MIROBOT Execute the assessed Task III trajectory on the Mirobot.
-% Usage: task3_run_mirobot('run')
-%
-% Assessment compliance: Cartesian samples, Orientation B and every joint
-% target come from the separate manual mDH, Jacobian and NR functions.
-% The robot receives joint
-% targets only (M21 joint mode); no Cartesian controller function is used.
-if nargin<1, action='run'; end
-assert(strcmp(action,'run'),'Task3:Mode','Only task3_run_mirobot(''run'') is supported.');
+function task3_run_mirobot()
+% Convert the Task 3 Cartesian path to commands and execute it on the robot.
+
+
+
+
+
+
+
 clc; close all; [cfg,r]=task3_generate_trajectory(); hw=hardwareConfig();
 plan=buildPlan(r,cfg,hw);
+% Run only after the offline motion plan has passed its checks.
 runRobot(r,cfg,hw,plan);
 end
 
-%% Configuration -----------------------------------------------------------
+
+% Collect controller timing, limits, and hardware settings.
 function hw=hardwareConfig()
-hw.comPort=7;
-hw.jointMaxRate=[3000 1600 3000 6000 6000 9000]/60; % deg/s, J1..J6
-hw.jointAccel=[200 60 90 300 300 500];               % deg/s^2, J1..J6
-hw.firmwareFeed=18;            % deg/s, groups P1->P2 and P2->P0
-hw.firstGroupFeed=18;          % deg/s, group P0->P1
-hw.finalMaxJointTurnDeg=6;     % refine sharper turns only on P2->P0
-hw.blockLineError=0.15e-3;     % m, chord tolerance per Cartesian leg
+hw.comPort=8;
+hw.jointMaxRate=[3000 1600 3000 6000 6000 9000]/60;
+hw.jointAccel=[200 60 90 300 300 500];
+hw.firmwareFeed=18;
+hw.firstGroupFeed=18;
+hw.finalMaxJointTurnDeg=6;
+hw.blockLineError=0.15e-3;
 hw.maxToolTilt=deg2rad(0.1);
-hw.maximumStepDeg=30;          % maximum joint change in one geometric block
-hw.cornerAngleDeg=30;          % joint-space turn treated as a stop (P1, P2)
+hw.maximumStepDeg=30;
+hw.cornerAngleDeg=30;
 hw.rxBufferBytes=120; hw.positioningFeed=2000;
-hw.prestartApproachDeg=1.0;    % joint-norm distance behind P0 along departure chord
-hw.prestartFeed=60*hw.firstGroupFeed; % same target feed before and after initial P0
+hw.prestartApproachDeg=1.0;
+hw.prestartFeed=60*hw.firstGroupFeed;
 hw.ackTimeout=2; hw.streamAckTimeout=5; hw.homingTimeout=25; hw.moveTimeout=120;
 hw.arrivalToleranceDeg=0.6; hw.recordPeriod=0.05;
 end
 
-%% Planning ------------------------------------------------------------------
+
+% Build and validate the serial motion plan.
 function plan=buildPlan(r,cfg,hw)
 nLeg=numel(r.waypointIndices)-1;
 tol=repmat(hw.blockLineError,1,nLeg);
@@ -49,9 +51,10 @@ assert(plan.toolTilt<=hw.maxToolTilt+1e-9,'Task3:HardwareOrientation', ...
 plan.nrTime=r.time; plan.nrQDeg=rad2deg(r.q); plan.nrTip=r.tipPositions;
 end
 
+% Insert samples where joint-space direction changes too sharply.
 function rows=refineTurns(q,rows,firstSample,lastSample,maxTurnDeg)
-% Add only NR samples needed to keep joint-direction changes moderate.
-% Sub-chords stay on the same manually solved Cartesian path.
+
+
 for iteration=1:20
     dq=diff(q(rows,:),1,1);
     u=dq./max(vecnorm(dq,2,2),1e-12);
@@ -74,10 +77,11 @@ for iteration=1:20
 end
 end
 
+% Select trajectory samples that satisfy the block tolerances.
 function rows=chooseBlocks(r,cfg,hw,tol)
-% Longest joint-linear chords between NR samples that keep the FK-predicted
-% tip within tol of the leg's straight line and Orientation B within
-% hw.maxToolTilt; then spread the same number evenly along the leg.
+
+
+
 rows=1;
 for leg=1:numel(r.waypointIndices)-1
     first=r.waypointIndices(leg); last=r.waypointIndices(leg+1);
@@ -102,11 +106,12 @@ for leg=1:numel(r.waypointIndices)-1
         if ok, break; end
         n=n+1;
     end
-    rows=[rows legRows(2:end)]; %#ok<AGROW>
+    rows=[rows legRows(2:end)];
 end
 rows=rows(:);
 end
 
+% Check an interpolated joint block against path and pose limits.
 function ok=blockFits(q,i,j,lineStart,lineVector,cfg,hw,tol)
 ok=max(abs(rad2deg(q(j,:)-q(i,:))))<=hw.maximumStepDeg;
 for fraction=linspace(0,1,21)
@@ -118,25 +123,26 @@ for fraction=linspace(0,1,21)
 end
 end
 
+% Group motion blocks and set speed and stop behaviour.
 function plan=planMotion(r,rows,hw)
 qDeg=rad2deg(r.q(rows,:));
 dq=diff(qDeg); lengths=vecnorm(dq,2,2);
 assert(all(lengths>0),'Task3:Plan','A zero-length geometric block was generated.');
 directions=dq./lengths;
 
-% Stops are the path endpoints and sharp waypoint turns (P1 and P2).
+
 waypointPositions=arrayfun(@(x)find(rows==x,1),r.waypointIndices(:));
 stopRows=[1;numel(rows)];
 for w=2:numel(waypointPositions)-1
     k=waypointPositions(w);
     turn=acosd(max(-1,min(1,dot(directions(k-1,:),directions(k,:)))));
     if turn>hw.cornerAngleDeg
-        stopRows(end+1)=k; %#ok<AGROW>
+        stopRows(end+1)=k;
     end
 end
 stopRows=sort(stopRows);
 
-% Current hardware strategy: one G01 command per FK-checked geometric block.
+
 lineQ=qDeg(2:end,:);
 lineStopEnd=ismember((2:numel(rows)).',stopRows);
 groupEnd=find(lineStopEnd);
@@ -147,10 +153,10 @@ firstLine=zeros(numel(groupEnd),1); lastLine=firstLine;
 for g=1:numel(groupEnd)
     range=groupStart(g):groupEnd(g);
     firstLine(g)=numel(V)+1;
-    Q=[Q;lineQ(range,:)]; %#ok<AGROW>
+    Q=[Q;lineQ(range,:)];
     feed=hw.firmwareFeed;
     if g==1, feed=hw.firstGroupFeed; end
-    V=[V;repmat(feed,numel(range),1)]; %#ok<AGROW>
+    V=[V;repmat(feed,numel(range),1)];
     lastLine(g)=numel(V);
 end
 
@@ -165,8 +171,9 @@ plan.jointVelocity=V.*diff(Q)./segmentLength;
 plan.lines=gcodeLines(Q,V);
 end
 
+% Format planned joint targets as controller commands.
 function lines=gcodeLines(Q,V)
-% Compact modal M21 lines: only changed axis words and changed feeds.
+
 axisNames='XYZABC'; lastWord=strings(1,6); lastFeed="";
 lines=strings(numel(V),1);
 for k=1:numel(V)
@@ -186,6 +193,7 @@ end
 assert(all(strlength(lines)<120),'Task3:LineLength','A G-code line is too long.');
 end
 
+% Measure Cartesian deviation and tool tilt along joint blocks.
 function [maximumError,maximumTilt]=hardwarePathError(q,rows,wp,cfg)
 maximumError=0; maximumTilt=0;
 for leg=1:numel(wp)-1
@@ -205,7 +213,8 @@ for leg=1:numel(wp)-1
 end
 end
 
-%% Hardware execution --------------------------------------------------------
+
+% Home the robot, send the planned motion, and record feedback.
 function runRobot(r,cfg,hw,plan)
 port=sprintf('COM%d',hw.comPort);
 available=string(serialportlist('available'));
@@ -216,10 +225,10 @@ cleanup=onCleanup(@()closeSerial(s));
 try
     fprintf('Homing started.\n');
     homeRobot(s,hw); fprintf('Homing completed.\n');
-    % Approach P0 from behind the first task chord. The home-to-P0 motion
-    % otherwise reverses all loaded joints at task start, taking up backlash
-    % in one visible jerk. This small pre-task move leaves the assessed path
-    % unchanged and makes the final approach and departure share a direction.
+
+
+
+
     departure=plan.qDeg(2,:)-plan.qDeg(1,:);
     assert(norm(departure)>0,'Task3:Prestart','First departure chord is empty.');
     prestart=plan.qDeg(1,:)-hw.prestartApproachDeg*departure/norm(departure);
@@ -245,11 +254,11 @@ try
             goalName="stage "+g;
             fprintf('Motion stage %d/%d started.\n',g,numel(plan.groupFirstLine));
         end
-        measured=[measured;statusSample(s,clock,g)]; %#ok<AGROW>
+        measured=[measured;statusSample(s,clock,g)];
         ackTime(range)=streamLines(s,plan.lines(range),hw,clock);
-        measured=[measured;statusSample(s,clock,g)]; %#ok<AGROW>
+        measured=[measured;statusSample(s,clock,g)];
         measured=[measured;recordUntilArrival(s,plan.qDeg(plan.groupLastLine(g)+1,:), ...
-            hw,clock,g)]; %#ok<AGROW>
+            hw,clock,g)];
         fprintf('%s reached.\n',goalName);
     end
     elapsed=toc(clock);
@@ -260,28 +269,29 @@ try
     prefix=fullfile(cfg.evidenceDir,['task3_mirobot_' stamp]);
     save([prefix '.mat'],'r','cfg','hw','plan','measured','ackTime','elapsed');
     writePlanCsv([prefix '.csv'],plan.time,plan.qDeg);
-    plotResults(plan,measured,r,hw,prefix,'Task III real Mirobot');
+    plotResults(plan,measured,r,hw,prefix);
 catch err
     try
-        write(s,uint8(char(33)),'uint8');       % emergency feed hold
+        write(s,uint8(char(33)),'uint8');
     catch
     end
     closeSerial(s); rethrow(err);
 end
 end
 
+% Transmit commands while respecting the receive buffer and acknowledgements.
 function ackTime=streamLines(s,lines,hw,clock)
-% Character-counting flow control: keep the unacknowledged bytes within the
-% controller's RX buffer while the firmware executes its queued look-ahead.
+
+
 n=numel(lines); bytes=strlength(lines); next=1; acked=0;
 inFlight=zeros(0,1); ackTime=nan(n,1); buffer=''; lastAck=tic;
 flush(s,'input');
 while acked<n
     while next<=n && sum(inFlight)+bytes(next)<=hw.rxBufferBytes
         write(s,uint8(char(lines(next))),'uint8');
-        inFlight(end+1,1)=bytes(next); next=next+1; %#ok<AGROW>
+        inFlight(end+1,1)=bytes(next); next=next+1;
     end
-    buffer=[buffer char(readBytes(s))]; %#ok<AGROW>
+    buffer=[buffer char(readBytes(s))];
     [replies,buffer]=extractLines(buffer);
     for i=1:numel(replies)
         reply=strtrim(replies{i});
@@ -299,17 +309,19 @@ while acked<n
 end
 end
 
+% Record one timestamped controller status sample.
 function row=statusSample(s,clock,group)
 sent=toc(clock); [~,q]=queryStatus(s,0.5);
 if isempty(q), row=zeros(0,8); else, row=[(sent+toc(clock))/2 group q]; end
 end
 
+% Record controller feedback until the group reaches its target.
 function measured=recordUntilArrival(s,goal,hw,clock,group)
-% All lines of the group are queued, so '?' cannot merge into a G-code line.
+
 measured=zeros(0,8); confirmations=0; stage=tic;
 while toc(stage)<hw.moveTimeout
     sent=toc(clock); [state,q]=queryStatus(s,0.5);
-    if ~isempty(q), measured(end+1,:)=[(sent+toc(clock))/2 group q]; end %#ok<AGROW>
+    if ~isempty(q), measured(end+1,:)=[(sent+toc(clock))/2 group q]; end
     if strcmpi(state,'Idle')&&~isempty(q)&&all(abs(q-goal)<=hw.arrivalToleranceDeg)
         confirmations=confirmations+1;
         if confirmations>=2, return; end
@@ -321,15 +333,16 @@ end
 error('Task3:Arrival','Robot did not reach the end of group %d.',group);
 end
 
+% Home the controller and verify its ready state.
 function homeRobot(s,hw)
-% A previous safety catch may have issued feed-hold '!'. Resume with '~',
-% then WAIT FOR IDLE: a line left in the controller from an aborted run is
-% executed on resume, and '$h' sent during that motion is rejected (run
-% 20261123: homing never started, robot stayed Idle near P0). The reply to
-% '$h' is read before any status poll (queryStatus flushes the input, which
-% previously discarded it); a rejected '$h' is retried once.
+
+
+
+
+
+
 flush(s,'input'); write(s,uint8(char(126)),'uint8'); pause(0.15);
-waitState(s,["Idle" "Alarm"],10);      % Alarm = not yet homed (normal after power-up)
+waitState(s,["Idle" "Alarm"],10);
 homed=false; lastState=""; lastQ=[]; reply="";
 for attempt=1:2
     flush(s,'input'); write(s,uint8(sprintf('$h\r\n')),'uint8');
@@ -359,9 +372,10 @@ assert(homed,'Task3:Homing', ...
 write(s,uint8(sprintf('G01 F2000\r\n')),'uint8'); waitAck(s,hw.ackTimeout,-1);
 end
 
+% Wait for the controller to report the requested state.
 function waitState(s,wanted,timeout)
-% Poll until the controller reports one of the wanted states (best effort).
-% Used around homing, so an Alarm report is tolerated here.
+
+
 clock=tic;
 while toc(clock)<timeout
     state=queryStatus(s,0.5,true);
@@ -370,12 +384,14 @@ while toc(clock)<timeout
 end
 end
 
+% Send one joint-space target to the controller.
 function sendJointTarget(s,qDeg,feed,motion)
 command=sprintf('M21G90 %s X%.4fY%.4fZ%.4fA%.4fB%.4fC%.4fF%.0f\r\n', ...
     motion,qDeg,feed);
 write(s,uint8(command),'uint8');
 end
 
+% Wait for the controller to acknowledge a command.
 function feedback=waitAck(s,timeout,index)
 feedback=""; clock=tic;
 while toc(clock)<timeout
@@ -386,6 +402,7 @@ end
 error('Task3:Ack','No acknowledgement for command %d.',index);
 end
 
+% Wait until the robot reports arrival within the joint tolerance.
 function waitArrival(s,goal,timeout,tolerance)
 clock=tic; confirmations=0;
 while toc(clock)<timeout
@@ -401,13 +418,14 @@ end
 error('Task3:Arrival','Robot did not reach the target pose.');
 end
 
+% Request a status snapshot from the controller.
 function [state,q,cartesian]=queryStatus(s,timeout,allowAlarm)
-% allowAlarm: before/during homing the controller legitimately reports
-% Alarm (after power-up or reset it stays in Alarm until homed).
+
+
 if nargin<3, allowAlarm=false; end
 flush(s,'input'); write(s,'?','char'); buffer=''; clock=tic;
 while toc(clock)<timeout
-    buffer=[buffer char(readBytes(s))]; %#ok<AGROW>
+    buffer=[buffer char(readBytes(s))];
     if ~allowAlarm, checkController(buffer); end
     first=find(buffer=='<',1); last=find(buffer=='>',1,'last');
     if ~isempty(first)&&~isempty(last)&&last>first
@@ -418,6 +436,7 @@ end
 state=""; q=[]; cartesian=[];
 end
 
+% Decode the controller state and joint readings from a status frame.
 function [state,q,cartesian]=parseStatus(text)
 state=""; q=[]; cartesian=[];
 token=regexp(char(text),['<([^,>]+),Angle\(ABCDXYZ\):' ...
@@ -431,20 +450,23 @@ cartToken=regexp(char(text),['Cartesian coordinate\(XYZ RxRyRz\):' ...
 if ~isempty(cartToken), cartesian=str2double(cartToken); end
 end
 
+% Split complete serial lines from any partial reply.
 function [lines,remainder]=extractLines(buffer)
 lines={}; remainder=buffer;
 while true
     position=find(remainder==newline,1);
     if isempty(position), return; end
-    lines{end+1}=remainder(1:position); %#ok<AGROW>
+    lines{end+1}=remainder(1:position);
     remainder=remainder(position+1:end);
 end
 end
 
+% Detect a complete controller acknowledgement.
 function tf=hasOk(text)
 tf=~isempty(regexp(char(text),'(?m)^\s*ok\s*\r?$','once'));
 end
 
+% Raise an error when the controller reports a fault.
 function checkController(text)
 if contains(string(text),'error','IgnoreCase',true)|| ...
         contains(string(text),'alarm','IgnoreCase',true)
@@ -452,17 +474,20 @@ if contains(string(text),'error','IgnoreCase',true)|| ...
 end
 end
 
+% Read the currently available serial bytes without waiting.
 function bytes=readBytes(s)
 n=s.NumBytesAvailable;
 if n==0, bytes=uint8([]); else, bytes=read(s,n,'uint8'); end
 end
 
+% Export the planned joint commands and timing.
 function writePlanCsv(filename,time,qDeg)
 writetable(array2table([time qDeg],'VariableNames', ...
     {'Time_s','J1_deg','J2_deg','J3_deg','J4_deg','J5_deg','J6_deg'}),filename);
 end
 
-function plotResults(plan,measured,r,hw,prefix,heading)
+% Plot the recorded motion from the saved log.
+function plotResults(plan,measured,r,hw,prefix)
 colors=lines(6); labels=compose('J%d',1:6);
 f=figure('Color','w','Name','Task III joint results','WindowStyle','normal', ...
     'Position',[30 40 1500 860],'Visible','off');
@@ -489,13 +514,12 @@ end
 decorate(ax3,'Controller-reported joint positions','Time (s)','Angle (deg)',labels);
 decorate(ax4,'Controller-reported joint velocities (unsmoothed)','Time (s)', ...
     'Velocity (deg/s)',labels);
-title(layout,heading);
+title(layout,'Angular Positions and Velocities of All Six Robot Joints');
 drawnow; exportgraphics(layout,[prefix '_joints.png'],'Resolution',300); set(f,'Visible','on');
 
 f2=figure('Color','w','Name','Task III tip trajectory','WindowStyle','normal', ...
-    'Position',[120 80 1500 700],'Visible','off');
-tipLayout=tiledlayout(f2,1,2,'TileSpacing','compact','Padding','compact');
-ax=nexttile(tipLayout); hold(ax,'on');
+    'Position',[180 80 950 760],'Visible','off');
+ax=axes(f2); hold(ax,'on');
 plot3(ax,1000*plan.nrTip(:,1),1000*plan.nrTip(:,2),1000*plan.nrTip(:,3), ...
     'b-','LineWidth',2,'DisplayName','NR reference (manual FK)');
 if ~isempty(measured)
@@ -508,33 +532,17 @@ if ~isempty(measured)
         'DisplayName','Controller-reported joints + manual FK');
 end
 wp=1000*r.desiredPositions(r.waypointIndices,:);
-scatter3(ax,wp(:,1),wp(:,2),wp(:,3),55,'r','filled','DisplayName','Waypoints');
-for k=1:size(wp,1), text(ax,wp(k,1),wp(k,2),wp(k,3),"  "+r.waypointNames(k)); end
-xlabel(ax,'X (mm)'); ylabel(ax,'Y (mm)'); zlabel(ax,'Z (mm)');
-grid(ax,'on'); box(ax,'on'); view(ax,135,25); legend(ax,'Location','best');
-xlim(ax,[min(wp(:,1))-20 max(wp(:,1))+20]);
-ylim(ax,[min(wp(:,2))-20 max(wp(:,2))+20]);
-zlim(ax,[min(wp(:,3))-20 max(wp(:,3))+20]); daspect(ax,[1 1 1]);
-title(ax,'3-D frame-6 trajectory');
-axClose=nexttile(tipLayout); hold(axClose,'on');
-segmentRows=2:4;                       % P1, W1, P2
-plot(axClose,wp(segmentRows,2),wp(segmentRows,1),'b-o','LineWidth',2, ...
-    'MarkerFaceColor','r','MarkerEdgeColor','r','DisplayName','P_1-W_1-P_2');
-plot(axClose,[wp(2,2) wp(4,2)],[wp(2,1) wp(4,1)],'k--','LineWidth',1.2, ...
-    'DisplayName','Direct P_1-P_2 line');
-for k=segmentRows, text(axClose,wp(k,2),wp(k,1),"  "+r.waypointNames(k)); end
-xlabel(axClose,'Y (mm)'); ylabel(axClose,'X (mm)'); grid(axClose,'on'); box(axClose,'on');
-xlim(axClose,[-210 10]); ylim(axClose,[145 160]);
-title(axClose,'W_1 is 5 mm off the direct P_1-P_2 line');
-legend(axClose,'Location','best');
-title(tipLayout,'Task III straight-line frame-6 trajectory');
-drawnow; exportgraphics(tipLayout,[prefix '_tip.png'],'Resolution',300); set(f2,'Visible','on');
+mirobot_plot_waypoints(ax,wp,r.waypointNames);
+mirobot_tip_plot_view(ax);
+legend(ax,'Location','northeastoutside');
+drawnow; exportgraphics(f2,[prefix '_tip.png'],'Resolution',300); set(f2,'Visible','on');
 end
 
+% Extract measured joint positions and speeds for plotting.
 function [time,q,qd]=measuredCurves(measured)
-% Continuous record: during group loading the arm is at rest and is sampled
-% just before and after loading, so no gap needs to be broken. Only a gap
-% longer than 3 s (unexpected) is shown as a break.
+
+
+
 [time,order]=unique(measured(:,1)); q=measured(order,3:8); qd=zeros(size(q));
 for j=1:6, qd(:,j)=gradient(q(:,j),time); end
 for b=flip(find(diff(time)>3).')
@@ -543,11 +551,13 @@ for b=flip(find(diff(time)>3).')
 end
 end
 
+% Set plot labels, grid, and legend.
 function decorate(ax,titleText,xText,yText,labels)
 grid(ax,'on'); box(ax,'on'); title(ax,titleText); xlabel(ax,xText); ylabel(ax,yText);
 legend(ax,labels,'Location','eastoutside');
 end
 
+% Release the controller serial connection.
 function closeSerial(s)
 try
     delete(s);

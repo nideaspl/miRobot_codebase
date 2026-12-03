@@ -1,8 +1,10 @@
 function symbolic=task3_symbolic_model()
-%TASK3_SYMBOLIC_MODEL Symbolic mDH FK and full geometric Jacobian.
+% Derive symbolic forward kinematics and the joint Jacobian from MDH parameters.
+
 syms q1 q2 q3 q4 q5 q6 real
 q=[q1 q2 q3 q4 q5 q6]; model=task3_mdh_model();
 T=sym(eye(4)); axes=sym(zeros(3,6));
+% Compose the chain and record each joint axis in the base frame.
 for joint=1:6
     theta=q(joint)+model.offset(joint);
     ca=cos(model.alpha(joint)); sa=sin(model.alpha(joint));
@@ -15,6 +17,7 @@ for joint=1:6
     axes(:,joint)=fixed(1:3,3);
     T=simplify(T*A);
 end
+% Store the pose and derive the linear and angular Jacobian blocks.
 symbolic.q=q; symbolic.T06=T; symbolic.position=T(1:3,4);
 symbolic.Jv=simplify(jacobian(symbolic.position,q));
 symbolic.Jw=simplify(axes);
